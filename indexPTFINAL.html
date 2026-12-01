@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SeekFlow — Disk Scheduling Simulator</title>
+<style>
+  /* Palette taken from the original SeekFlow desktop theme */
+  :root {
+    --bg: #F4F6F3; --nav: #FBFCFA; --surface: #FFFFFF; --card: #F2F5F1;
+    --border: #E1E7E0; --divider: #ECF0EB; --text: #1C2620; --subtle: #3E4C43;
+    --muted: #7A877E; --accent: #4E8B6A; --accent-hover: #427A5C;
+    --accent-soft: #E3EFE6; --accent-text: #2E6A4B; --accent-2: #A9CDB6;
+    --on-accent: #FFFFFF; --track: #E6ECE5; --grid: #EAEFE9; --danger: #C4554A;
+    --c-fcfs: #7A877E; --c-sstf: #4E8B6A; --c-scan: #2E6A4B;
+    --ease: cubic-bezier(.22,.61,.36,1);
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0F1311; --nav: #141916; --surface: #181E1A; --card: #1F2621;
+    --border: #2A332D; --divider: #232B26; --text: #E9F0EB; --subtle: #C3CEC6;
+    --muted: #8B988F; --accent: #6DB28C; --accent-hover: #7FC29D;
+    --accent-soft: #1F3328; --accent-text: #93D0AE; --accent-2: #3F6B52;
+    --on-accent: #0F1311; --track: #26302A; --grid: #222A25; --danger: #E07A6E;
+    --c-fcfs: #8B988F; --c-sstf: #6DB28C; --c-scan: #93D0AE;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: "SF Pro Text", "Segoe UI", "Helvetica Neue", Inter, Arial, sans-serif;
+    line-height: 1.55; overflow-x: hidden;
+    transition: background .5s var(--ease), color .5s var(--ease);
+  }
+  .mono { font-family: "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace; }
+  .display { font-family: "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", Inter, Arial, sans-serif; letter-spacing: -0.02em; }
+
+  /* ---------- Scroll progress ---------- */
+  #progress {
+    position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 100;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    transform-origin: left; transform: scaleX(0);
+  }
+
+  /* ---------- Nav ---------- */
+  nav {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 56px; transition: background .3s, backdrop-filter .3s, border-color .3s;
+    border-bottom: 1px solid transparent;
+  }
+  nav.scrolled { background: color-mix(in srgb, var(--nav) 88%, transparent); backdrop-filter: blur(12px); border-bottom-color: var(--divider); }
+  .brand { font-weight: 700; font-size: 1.1rem; display: flex; align-items: center; gap: 10px; }
+  .brand-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .nav-links { display: flex; gap: 6px; align-items: center; }
+  .nav-links a {
+    color: var(--subtle); text-decoration: none; font-size: .92rem; padding: 8px 14px; border-radius: 999px;
+    transition: background .2s, color .2s;
+  }
+  .nav-links a:hover { background: var(--accent-soft); color: var(--accent-text); }
+  .theme-btn {
+    margin-left: 8px; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); cursor: pointer; font-size: 1rem;
+    transition: transform .3s var(--ease), background .3s;
+  }
+  .theme-btn:hover { transform: rotate(20deg); background: var(--accent-soft); }
+
+  /* ---------- Buttons ---------- */
+  .btn {
+    position: relative; overflow: hidden; border: none; cursor: pointer; border-radius: 12px; text-decoration: none;
+    display: inline-block; background: var(--accent); color: var(--on-accent); font-weight: 600; font-size: 1rem;
+    font-family: inherit; padding: 13px 24px;
+    transition: background .25s, transform .25s var(--ease), box-shadow .25s;
+    box-shadow: 0 8px 22px -10px var(--accent);
+  }
+  .btn:hover { background: var(--accent-hover); transform: translateY(-2px); box-shadow: 0 14px 28px -12px var(--accent); }
+  .btn:active { transform: translateY(0) scale(.98); }
+  .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--border); box-shadow: none; }
+  .btn.ghost:hover { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; box-shadow: none; }
+  .btn::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(120deg, transparent, rgba(255,255,255,.35), transparent);
+    transform: translateX(-120%); transition: transform .7s var(--ease);
+  }
+  .btn:hover::after { transform: translateX(120%); }
+
+  .pill {
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent-text); font-size: .8rem; font-weight: 600;
+    letter-spacing: .08em; text-transform: uppercase;
+  }
+  .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: pulse 2s infinite; }
+  @keyframes pulse { 0%{box-shadow:0 0 0 0 var(--accent)} 70%{box-shadow:0 0 0 8px transparent} 100%{box-shadow:0 0 0 0 transparent} }
+
+  /* ---------- Layout ---------- */
+  section { position: relative; padding: 110px 56px; }
+  .container { max-width: 1120px; margin: 0 auto; }
+  .eyebrow { color: var(--accent-text); font-size: .8rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+  .section-title { font-size: clamp(2rem, 4vw, 2.75rem); font-weight: 700; margin: 10px 0 14px; }
+  .lede { color: var(--subtle); max-width: 640px; font-size: 1.05rem; }
+
+  /* ---------- Reveal on scroll ---------- */
+  .reveal { opacity: 0; transform: translateY(36px); transition: opacity .9s var(--ease), transform .9s var(--ease); transition-delay: var(--d, 0ms); }
+  .reveal.in { opacity: 1; transform: none; }
+  .reveal-left { opacity: 0; transform: translateX(-48px); transition: opacity 1s var(--ease), transform 1s var(--ease); }
+  .reveal-left.in { opacity: 1; transform: none; }
+  .reveal-right { opacity: 0; transform: translateX(48px); transition: opacity 1s var(--ease), transform 1s var(--ease); }
+  .reveal-right.in { opacity: 1; transform: none; }
+  .reveal-scale { opacity: 0; transform: scale(.94); transition: opacity .9s var(--ease), transform .9s var(--ease); }
+  .reveal-scale.in { opacity: 1; transform: scale(1); }
+
+  /* ---------- Hero ---------- */
+  #home { min-height: 100vh; display: flex; align-items: center; padding-top: 140px; overflow: hidden; }
+  .hero-grid { display: grid; grid-template-columns: 1fr 1.1fr; gap: 56px; align-items: center; }
+  .hero h1 { font-size: clamp(2.6rem, 6vw, 4.2rem); line-height: 1.05; font-weight: 800; margin: 22px 0 18px; }
+  .hero h1 .accent {
+    background: linear-gradient(100deg, var(--accent), var(--accent-2), var(--accent));
+    background-size: 200% auto; -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: shine 6s linear infinite;
+  }
+  @keyframes shine { to { background-position: 200% center; } }
+  .hero .lede { font-size: 1.15rem; }
+  .hero-cta { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+  .hero-art {
+    position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 24px;
+    padding: 18px; box-shadow: 0 30px 60px -30px rgba(28,38,32,.25);
+  }
+  .hero-art::before {
+    content: ""; position: absolute; inset: -40px; z-index: -1; border-radius: 50%;
+    background: radial-gradient(circle, var(--accent-soft), transparent 65%);
+    transform: translate(var(--mx, 0), var(--my, 0)); transition: transform .4s var(--ease);
+  }
+  .hero-art .caption { display: flex; justify-content: space-between; color: var(--muted); font-size: .8rem; padding: 6px 8px 0; }
+  .hero-art svg { width: 100%; height: auto; display: block; }
+  .scroll-hint {
+    position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%);
+    color: var(--muted); font-size: .8rem; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  .scroll-hint span { width: 2px; height: 26px; background: linear-gradient(var(--accent), transparent); animation: drip 1.6s infinite; }
+  @keyframes drip { 0%{transform:scaleY(0);transform-origin:top} 50%{transform:scaleY(1);transform-origin:top} 51%{transform-origin:bottom} 100%{transform:scaleY(0);transform-origin:bottom} }
+
+  /* ---------- Cards ---------- */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 20px; margin-top: 48px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 26px;
+    transition: transform .35s var(--ease), box-shadow .35s, border-color .35s;
+    will-change: transform;
+  }
+  .card:hover { box-shadow: 0 24px 40px -24px rgba(28,38,32,.35); border-color: var(--accent-2); }
+  .card h3 { margin: 10px 0 4px; font-size: 1.25rem; }
+  .card .full { color: var(--muted); font-size: .9rem; margin: 0 0 12px; }
+  .card p { color: var(--subtle); font-size: .95rem; margin: 0 0 14px; }
+  .tag { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-text); }
+  .pc { display: flex; flex-direction: column; gap: 6px; font-size: .88rem; margin-top: 12px; }
+  .pc div { padding-left: 22px; position: relative; color: var(--subtle); }
+  .pc .pro::before { content: "+"; position: absolute; left: 0; color: var(--accent); font-weight: 700; }
+  .pc .con::before { content: "−"; position: absolute; left: 0; color: var(--danger); font-weight: 700; }
+  .mini { margin-top: 18px; background: var(--card); border-radius: 14px; padding: 8px; }
+  .mini svg { width: 100%; height: auto; display: block; }
+  .mini-total { margin-top: 10px; color: var(--muted); font-size: .85rem; }
+
+  /* chart drawing shared by overview, hero and simulator */
+  .trace { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  .node { opacity: 0; transition: opacity .4s var(--ease); }
+  .in .node { opacity: 1; }
+  .tick { fill: var(--muted); font-size: 12px; font-family: "SF Mono", Menlo, Consolas, monospace; }
+  .axis { stroke: var(--border); }
+  .vgrid { stroke: var(--grid); }
+
+  /* explainer strip */
+  .explain { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 40px; }
+  .explain .item { border-left: 3px solid var(--accent); padding: 4px 0 4px 18px; }
+  .explain .item b { display: block; margin-bottom: 4px; }
+  .explain .item span { color: var(--muted); font-size: .93rem; }
+
+  /* ---------- Simulator ---------- */
+  #simulator { background: var(--card); }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 28px; margin-top: 40px; }
+  .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px; }
+  label { display: block; font-size: .82rem; color: var(--muted); margin-bottom: 7px; font-weight: 600; }
+  input, select {
+    width: 100%; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); font-size: 1rem; font-family: "SF Mono", Menlo, Consolas, monospace;
+    transition: border-color .25s, box-shadow .25s;
+  }
+  input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  input.invalid { border-color: var(--danger); box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent); animation: shake .4s; }
+  @keyframes shake { 20%{transform:translateX(-5px)} 40%{transform:translateX(5px)} 60%{transform:translateX(-3px)} 80%{transform:translateX(3px)} }
+  .form-row { margin-top: 18px; }
+  .hint { font-size: .78rem; color: var(--muted); margin-top: 6px; }
+  .actions { display: flex; align-items: center; gap: 16px; margin-top: 22px; flex-wrap: wrap; }
+  .error { color: var(--danger); font-size: .92rem; min-height: 1.3em; }
+
+  #results { display: none; margin-top: 40px; }
+  #results.show { display: block; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 20px; transition: transform .35s var(--ease), border-color .35s; }
+  .stat:hover { transform: translateY(-4px); border-color: var(--accent-2); }
+  .stat .name { font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .stat .val { font-size: 2.2rem; font-weight: 700; margin-top: 8px; font-family: "SF Mono", Menlo, Consolas, monospace; }
+  .stat .unit { color: var(--muted); font-size: .85rem; }
+  .stat.best { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+  .best-banner { margin-top: 18px; display: inline-flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+
+  .bars { margin-top: 26px; display: grid; gap: 14px; }
+  .bar-row { display: grid; grid-template-columns: 70px 1fr 90px; align-items: center; gap: 14px; }
+  .bar-row .lbl { font-weight: 700; font-size: .9rem; }
+  .bar-track { height: 14px; background: var(--track); border-radius: 999px; overflow: hidden; }
+  .bar-fill { height: 100%; width: 0; border-radius: 999px; transition: width 1.2s var(--ease); }
+  .bar-row .num { text-align: right; font-family: "SF Mono", Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+
+  .chart-panel { margin-top: 26px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; padding: 22px; }
+  .tabs { display: inline-flex; gap: 6px; background: var(--card); padding: 5px; border-radius: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tabs button {
+    border: none; background: transparent; color: var(--subtle); padding: 8px 16px; border-radius: 9px;
+    cursor: pointer; font: inherit; font-weight: 600; transition: background .25s, color .25s;
+  }
+  .tabs button:hover { color: var(--accent-text); }
+  .tabs button.active { background: var(--accent); color: var(--on-accent); }
+  .chart-box svg { width: 100%; height: auto; display: block; }
+  .chart-caption { color: var(--muted); font-size: .85rem; margin-top: 10px; }
+
+  .table-wrap { margin-top: 26px; background: var(--surface); border: 1px solid var(--border); border-radius: 20px; overflow: hidden; }
+  .table-scroll { max-height: 340px; overflow: auto; }
+  table { width: 100%; border-collapse: collapse; font-family: "SF Mono", Menlo, Consolas, monospace; font-size: .9rem; font-variant-numeric: tabular-nums; }
+  th, td { padding: 10px 18px; text-align: right; border-bottom: 1px solid var(--divider); }
+  th { position: sticky; top: 0; background: var(--surface); color: var(--muted); font-weight: 600; font-size: .78rem; letter-spacing: .06em; text-transform: uppercase; }
+  th:first-child, td:first-child { text-align: left; }
+  tbody tr { opacity: 0; transform: translateX(-10px); transition: opacity .5s var(--ease), transform .5s var(--ease), background .2s; transition-delay: var(--d, 0ms); }
+  tbody tr.in { opacity: 1; transform: none; }
+  tbody tr:hover { background: var(--accent-soft); }
+
+  footer { text-align: center; color: var(--muted); font-size: .85rem; padding: 40px 20px 60px; border-top: 1px solid var(--divider); }
+
+  /* ---------- Responsive ---------- */
+  @media (max-width: 900px) {
+    nav { padding: 14px 20px; }
+    .nav-links a:not(.keep) { display: none; }
+    section { padding: 80px 22px; }
+    .hero-grid { grid-template-columns: 1fr; }
+    .explain { grid-template-columns: 1fr; }
+    #home { padding-top: 120px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal, .reveal-left, .reveal-right, .reveal-scale, tbody tr { opacity: 1; transform: none; }
+    .node { opacity: 1; }
+  }
+</style>
+</head>
+<body>
+
+<div id="progress"></div>
+
+<nav id="nav">
+  <div class="brand"><span class="brand-dot"></span><span class="display">SeekFlow</span></div>
+  <div class="nav-links">
+    <a href="#overview">Overview</a>
+    <a href="#simulator" class="keep">Simulator</a>
+    <button class="theme-btn" id="themeBtn" type="button" aria-label="Toggle theme">◐</button>
+  </div>
+</nav>
+
+<!-- ================= HERO ================= -->
+<section id="home" class="hero">
+  <div class="container hero-grid">
+    <div class="reveal-left" id="heroText">
+      <span class="pill">Operating Systems · Disk Scheduling</span>
+      <h1 class="display">Every seek,<br><span class="accent">beautifully traced.</span></h1>
+      <p class="lede">
+        SeekFlow simulates how a hard disk's read/write head moves between cylinders, and compares
+        three scheduling algorithms on the same request queue.
+      </p>
+      <div class="hero-cta">
+        <a class="btn" href="#simulator">Open the simulator</a>
+        <a class="btn ghost" href="#overview">Learn the basics</a>
+      </div>
+    </div>
+
+    <div class="reveal-right hero-art" id="heroArt">
+      <div class="caption"><span class="mono">SSTF · sample queue</span><span class="mono">head 50</span></div>
+      <svg id="heroSvg" viewBox="0 0 420 300" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"></svg>
+    </div>
+  </div>
+  <div class="scroll-hint"><span></span>scroll</div>
+</section>
+
+<!-- ================= OVERVIEW ================= -->
+<section id="overview">
+  <div class="container">
+    <div class="reveal">
+      <div class="eyebrow">Overview</div>
+      <h2 class="section-title display">How a disk decides what to read next.</h2>
+      <p class="lede">
+        A disk's data sits on concentric tracks called cylinders. Reading from different cylinders means physically
+        moving the head, which is slow. A scheduling algorithm decides the order of requests to keep that movement low.
+      </p>
+    </div>
+
+    <div class="explain">
+      <div class="item reveal" style="--d:0ms"><b>Cylinders</b><span>Concentric tracks the head can reach. Each request names one.</span></div>
+      <div class="item reveal" style="--d:120ms"><b>Seek distance</b><span>How many cylinders the head crosses between two consecutive requests.</span></div>
+      <div class="item reveal" style="--d:240ms"><b>Total movement</b><span>The running sum of all seek distances. Lower means a faster disk.</span></div>
+    </div>
+
+    <div class="cards" id="algoCards"></div>
+  </div>
+</section>
+
+<!-- ================= SIMULATOR ================= -->
+<section id="simulator">
+  <div class="container">
+    <div class="reveal">
+      <div class="eyebrow">Simulator</div>
+      <h2 class="section-title display">Run all three at once.</h2>
+      <p class="lede">Set the head position, the cylinder range, your request queue and the SCAN direction. Press Enter in any field to run.</p>
+    </div>
+
+    <div class="panel reveal-scale">
+      <div class="form-grid">
+        <div><label for="head">Initial head</label><input id="head" value="50" inputmode="numeric"><div class="hint">Starting cylinder</div></div>
+        <div><label for="min">Minimum cylinder</label><input id="min" value="0" inputmode="numeric"></div>
+        <div><label for="max">Maximum cylinder</label><input id="max" value="199" inputmode="numeric"></div>
+        <div><label for="direction">SCAN direction</label>
+          <select id="direction"><option value="Higher">Higher</option><option value="Lower">Lower</option></select>
+        </div>
+      </div>
+      <div class="form-row">
+        <label for="requests">Request queue</label>
+        <input id="requests" value="82, 170, 43, 140, 24, 16, 190">
+        <div class="hint">Whole numbers separated by commas, e.g. 82, 170, 43</div>
+      </div>
+      <div class="actions">
+        <button class="btn" id="runBtn" type="button">Run simulation</button>
+        <div class="error" id="error"></div>
+      </div>
+    </div>
+
+    <div id="results">
+      <div class="stats" id="stats"></div>
+      <div id="bannerWrap"></div>
+
+      <div class="bars" id="bars"></div>
+
+      <div class="chart-panel reveal">
+        <div class="tabs" id="chartTabs"></div>
+        <div class="chart-box" id="chartBox"></div>
+        <div class="chart-caption">Head movement path: cylinder across, step down.</div>
+      </div>
+
+      <div class="table-wrap reveal">
+        <div style="padding:16px 18px 0"><div class="tabs" id="tableTabs"></div></div>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Step</th><th>From</th><th>To</th><th>Movement</th><th>Total</th></tr></thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>SeekFlow · Disk scheduling simulator</footer>
+
+<script>
+// ================= Algorithms (ported from algorithms.py) =================
+function fcfs(head, requests) { return requests.slice(); }
+
+function sstf(head, requests) {
+  const pending = requests.slice();
+  const sequence = [];
+  let current = head;
+  while (pending.length) {
+    let best = 0;
+    for (let i = 1; i < pending.length; i++) {
+      if (Math.abs(pending[i] - current) < Math.abs(pending[best] - current)) best = i;
+    }
+    const nearest = pending[best];
+    sequence.push(nearest);
+    pending.splice(best, 1);
+    current = nearest;
+  }
+  return sequence;
+}
+
+function scan(head, requests, minimum, maximum, direction) {
+  const lower = requests.filter(x => x < head).sort((a, b) => a - b);
+  const higher = requests.filter(x => x >= head).sort((a, b) => a - b);
+  const seq = [];
+  if (direction === "Higher") {
+    seq.push(...higher);
+    const pos = higher.length ? higher[higher.length - 1] : head;
+    if (lower.length && pos !== maximum) seq.push(maximum);
+    seq.push(...lower.slice().reverse());
+  } else {
+    seq.push(...lower.slice().reverse());
+    const pos = lower.length ? lower[0] : head;
+    if (higher.length && pos !== minimum) seq.push(minimum);
+    seq.push(...higher);
+  }
+  return seq;
+}
+
+// ================= Calculations (ported from calculations.py) =================
+function calculateMovements(head, sequence) {
+  let current = head, total = 0;
+  const rows = sequence.map((cyl, i) => {
+    const movement = Math.abs(cyl - current);
+    total += movement;
+    const row = { step: i + 1, from: current, to: cyl, movement, total };
+    current = cyl;
+    return row;
+  });
+  return { rows, total };
+}
+
+function runAll(head, requests, minimum, maximum, direction) {
+  const seqs = {
+    FCFS: fcfs(head, requests),
+    SSTF: sstf(head, requests),
+    SCAN: scan(head, requests, minimum, maximum, direction),
+  };
+  const out = {};
+  for (const name of Object.keys(seqs)) {
+    const { rows, total } = calculateMovements(head, seqs[name]);
+    out[name] = { rows, total, sequence: [head, ...seqs[name]] };
+  }
+  return out;
+}
+
+// ================= Content =================
+const ALGOS = {
+  FCFS: {
+    full: "First Come, First Served",
+    about: "Serves requests in exactly the order they arrive. Perfectly fair and predictable, but the head can swing back and forth across the whole disk.",
+    pro: "Simple and starvation-free", con: "Ignores where the head currently is", tag: "Fair",
+  },
+  SSTF: {
+    full: "Shortest Seek Time First",
+    about: "Always moves to the closest pending request. Total movement drops sharply, though requests far from the head may wait a long time.",
+    pro: "Lowest movement on most queues", con: "Distant requests can starve", tag: "Efficient",
+  },
+  SCAN: {
+    full: "The Elevator Algorithm",
+    about: "Sweeps in one direction toward the edge of the disk, then reverses, like an elevator. Service is smooth and evenly spread across the platter.",
+    pro: "Uniform, predictable waiting times", con: "May travel to the disk edge before reversing", tag: "Balanced",
+  },
+};
+const ORDER = ["FCFS", "SSTF", "SCAN"];
+const COLOR_VARS = { FCFS: "var(--c-fcfs)", SSTF: "var(--c-sstf)", SCAN: "var(--c-scan)" };
+const SAMPLE = { head: 50, queue: [82, 170, 43, 140, 24, 16, 190], min: 0, max: 199, dir: "Higher" };
+
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const $ = id => document.getElementById(id);
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+
+// ================= Chart builder =================
+// Cylinders run across the x-axis; each step moves one row down.
+function buildChart(seq, lo, hi, { W = 900, H = 340, color, compact = false, nodes = true } = {}) {
+  const padL = compact ? 10 : 56, padR = compact ? 10 : 22, padT = compact ? 10 : 18, padB = compact ? 10 : 34;
+  const span = Math.max(hi - lo, 1);
+  const X = v => padL + ((v - lo) / span) * (W - padL - padR);
+  const n = seq.length;
+  const Y = i => padT + (i / Math.max(n - 1, 1)) * (H - padT - padB);
+  const pts = seq.map((v, i) => `${X(v).toFixed(1)},${Y(i).toFixed(1)}`).join(" ");
+
+  let grid = "";
+  if (!compact) {
+    const marks = [lo, Math.round(lo + span * 0.25), Math.round(lo + span * 0.5), Math.round(lo + span * 0.75), hi];
+    marks.forEach(m => {
+      grid += `<line class="vgrid" x1="${X(m)}" y1="${padT}" x2="${X(m)}" y2="${H - padB}"/>`;
+      grid += `<text class="tick" x="${X(m)}" y="${H - 10}" text-anchor="middle">${m}</text>`;
+    });
+    grid += `<line class="axis" x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}"/>`;
+  }
+  const dots = nodes ? seq.map((v, i) =>
+    `<circle class="node" style="transition-delay:${Math.min(i * 70, 900)}ms;fill:${color}" cx="${X(v).toFixed(1)}" cy="${Y(i).toFixed(1)}" r="${compact ? 2.5 : 4}"/>`
+  ).join("") : "";
+
+  return `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+    ${grid}
+    <polyline class="trace" points="${pts}" style="stroke:${color}"/>
+    ${dots}
+  </svg>`;
+}
+
+// Draws the path from start to finish, then reveals the nodes.
+function animateDraw(container, duration = 1600) {
+  const trace = container.querySelector(".trace");
+  if (!trace) return;
+  if (reduceMotion) { container.classList.add("in"); return; }
+  const len = trace.getTotalLength();
+  trace.style.transition = "none";
+  trace.style.strokeDasharray = len;
+  trace.style.strokeDashoffset = len;
+  trace.getBoundingClientRect(); // force layout so the transition starts from the hidden state
+  trace.style.transition = `stroke-dashoffset ${duration}ms cubic-bezier(.22,.61,.36,1)`;
+  trace.style.strokeDashoffset = 0;
+  requestAnimationFrame(() => container.classList.add("in"));
+}
+
+// ================= Overview cards =================
+function buildAlgoCards() {
+  const sample = runAll(SAMPLE.head, SAMPLE.queue, SAMPLE.min, SAMPLE.max, SAMPLE.dir);
+  $("algoCards").innerHTML = ORDER.map((name, i) => {
+    const a = ALGOS[name];
+    return `
+    <article class="card reveal tilt" style="--d:${i * 140}ms">
+      <span class="tag">${a.tag}</span>
+      <h3 class="display">${name}</h3>
+      <p class="full">${a.full}</p>
+      <p>${a.about}</p>
+      <div class="pc">
+        <div class="pro">${a.pro}</div>
+        <div class="con">${a.con}</div>
+      </div>
+      <div class="mini reveal-draw" data-draw>
+        ${buildChart(sample[name].sequence, SAMPLE.min, SAMPLE.max, { W: 300, H: 150, color: COLOR_VARS[name], compact: true })}
+      </div>
+      <div class="mini-total mono">${sample[name].total} cylinders on the sample queue</div>
+    </article>`;
+  }).join("");
+}
+
+// ================= Hero animation =================
+function buildHero() {
+  const seq = [SAMPLE.head, ...sstf(SAMPLE.head, SAMPLE.queue)];
+  $("heroSvg").innerHTML = buildChart(seq, 0, 199, { W: 420, H: 300, color: "var(--c-sstf)", nodes: false })
+    .replace(/^<svg[^>]*>/, "")
+    .replace(/<\/svg>$/, "")
+    + `<circle id="heroHead" r="7" style="fill:var(--accent);stroke:var(--surface);stroke-width:3px" cx="0" cy="0"/>`;
+  // Re-wrap so the inner content keeps its viewBox
+  $("heroSvg").setAttribute("viewBox", "0 0 420 300");
+  if (reduceMotion) return;
+  animateHero();
+}
+
+function animateHero() {
+  const svg = $("heroSvg");
+  const line = svg.querySelector(".trace");
+  const head = $("heroHead");
+  const len = line.getTotalLength();
+  line.style.strokeDasharray = len;
+  const duration = 3600;
+
+  function run() {
+    const t0 = performance.now();
+    function step(t) {
+      const p = Math.min((t - t0) / duration, 1);
+      const e = easeOut(p);
+      line.style.strokeDashoffset = len * (1 - e);
+      const pt = line.getPointAtLength(len * e);
+      head.setAttribute("cx", pt.x);
+      head.setAttribute("cy", pt.y);
+      if (p < 1) requestAnimationFrame(step);
+      else setTimeout(run, 1400); // pause, then loop
+    }
+    requestAnimationFrame(step);
+  }
+  run();
+}
+
+// ================= Simulator =================
+let results = null;
+let activeChart = "FCFS";
+let activeTable = "FCFS";
+
+function parseIntStrict(text) {
+  const t = text.trim();
+  return /^-?\d+$/.test(t) ? parseInt(t, 10) : null;
+}
+
+function readInputs() {
+  const ids = ["head", "min", "max", "requests"];
+  ids.forEach(id => $(id).classList.remove("invalid"));
+  const fail = (msg, id) => {
+    $(id).classList.remove("invalid");
+    void $(id).offsetWidth; // restart the shake animation
+    $(id).classList.add("invalid");
+    throw new Error(msg);
+  };
+
+  const head = parseIntStrict($("head").value);
+  if (head === null) fail("Initial head must be a whole number.", "head");
+  const minimum = parseIntStrict($("min").value);
+  if (minimum === null) fail("Minimum cylinder must be a whole number.", "min");
+  const maximum = parseIntStrict($("max").value);
+  if (maximum === null) fail("Maximum cylinder must be a whole number.", "max");
+  if (minimum > maximum) fail("Minimum cylinder must be less than or equal to the maximum.", "min");
+  if (head < minimum || head > maximum) fail(`Initial head must be between ${minimum} and ${maximum}.`, "head");
+
+  const raw = $("requests").value.split(",").map(s => s.trim()).filter(Boolean);
+  if (!raw.length) fail("Enter at least one request.", "requests");
+  const requests = raw.map(s => {
+    const v = parseIntStrict(s);
+    if (v === null) fail(`"${s}" is not a whole number.`, "requests");
+    return v;
+  });
+  const bad = requests.find(r => r < minimum || r > maximum);
+  if (bad !== undefined) fail(`Request ${bad} is outside ${minimum}–${maximum}.`, "requests");
+
+  return { head, minimum, maximum, requests, direction: $("direction").value };
+}
+
+function runSimulation() {
+  let inp;
+  try {
+    inp = readInputs();
+    $("error").textContent = "";
+  } catch (e) {
+    $("error").textContent = e.message;
+    return;
+  }
+
+  results = runAll(inp.head, inp.requests, inp.minimum, inp.maximum, inp.direction);
+  results.meta = inp;
+
+  const wrap = $("results");
+  wrap.classList.remove("show");
+  void wrap.offsetWidth;
+  wrap.classList.add("show");
+  renderStats();
+  renderBars();
+  renderTabs();
+  renderChart(true);
+  renderTable(true);
+  requestAnimationFrame(() => wrap.scrollIntoView({ behavior: "smooth", block: "start" }));
+}
+
+function countUp(el, to, duration = 900) {
+  if (reduceMotion) { el.textContent = to; return; }
+  const start = performance.now();
+  (function tick(t) {
+    const p = Math.min((t - start) / duration, 1);
+    el.textContent = Math.round(to * easeOut(p));
+    if (p < 1) requestAnimationFrame(tick);
+  })(start);
+}
+
+function renderStats() {
+  const min = Math.min(...ORDER.map(n => results[n].total));
+  const winners = ORDER.filter(n => results[n].total === min);
+  $("stats").innerHTML = ORDER.map((n, i) => `
+    <div class="stat reveal ${winners.includes(n) ? "best" : ""}" style="--d:${i * 110}ms">
+      <div class="name"><span class="swatch" style="background:${COLOR_VARS[n]}"></span>${n}</div>
+      <div class="val" data-count="${results[n].total}">0</div>
+      <div class="unit">cylinders travelled</div>
+    </div>`).join("");
+  $("bannerWrap").innerHTML = `<div class="best-banner reveal">✦ ${
+    winners.length === 1 ? `Most efficient: ${winners[0]}` : `Tied for most efficient: ${winners.join(", ")}`
+  } · ${min} cylinders</div>`;
+
+  requestAnimationFrame(() => {
+    document.querySelectorAll("#stats .reveal, #bannerWrap .reveal").forEach(el => el.classList.add("in"));
+    document.querySelectorAll("#stats .val").forEach(el => countUp(el, +el.dataset.count));
+  });
+}
+
+function renderBars() {
+  const max = Math.max(...ORDER.map(n => results[n].total), 1);
+  $("bars").innerHTML = ORDER.map(n => `
+    <div class="bar-row">
+      <div class="lbl">${n}</div>
+      <div class="bar-track"><div class="bar-fill" data-w="${(results[n].total / max) * 100}" style="background:${COLOR_VARS[n]}"></div></div>
+      <div class="num">${results[n].total}</div>
+    </div>`).join("");
+  setTimeout(() => {
+    document.querySelectorAll("#bars .bar-fill").forEach(b => b.style.width = b.dataset.w + "%");
+  }, 150);
+}
+
+function renderTabs() {
+  const make = (el, active, onPick) => {
+    el.innerHTML = ORDER.map(n => `<button type="button" data-alg="${n}" class="${n === active ? "active" : ""}">${n}</button>`).join("");
+    el.querySelectorAll("button").forEach(b => b.addEventListener("click", () => onPick(b.dataset.alg)));
+  };
+  make($("chartTabs"), activeChart, n => { activeChart = n; renderTabs(); renderChart(true); });
+  make($("tableTabs"), activeTable, n => { activeTable = n; renderTabs(); renderTable(true); });
+}
+
+function renderChart(animate) {
+  const { minimum, maximum } = results.meta;
+  const box = $("chartBox");
+  box.classList.remove("in");
+  box.innerHTML = buildChart(results[activeChart].sequence, minimum, maximum, { color: COLOR_VARS[activeChart] });
+  if (animate) animateDraw(box, 1400);
+  else box.classList.add("in");
+}
+
+function renderTable(animate) {
+  const rows = results[activeTable].rows;
+  $("tableBody").innerHTML = rows.map((r, i) => `
+    <tr style="--d:${Math.min(i * 40, 600)}ms"><td>${r.step}</td><td>${r.from}</td><td>${r.to}</td><td>${r.movement}</td><td>${r.total}</td></tr>`).join("");
+  requestAnimationFrame(() => {
+    document.querySelectorAll("#tableBody tr").forEach(tr => tr.classList.add("in"));
+  });
+}
+
+// ================= Scroll & interaction effects =================
+const io = new IntersectionObserver(entries => {
+  entries.forEach(entry => {
+    if (!entry.isIntersecting) return;
+    const el = entry.target;
+    el.classList.add("in");
+    if (el.hasAttribute("data-draw")) animateDraw(el, 1800);
+    io.unobserve(el);
+  });
+}, { threshold: 0.18, rootMargin: "0px 0px -40px 0px" });
+
+function observeReveals() {
+  document.querySelectorAll(".reveal, .reveal-left, .reveal-right, .reveal-scale, [data-draw]").forEach(el => io.observe(el));
+}
+
+// Progress bar, nav state and hero parallax share one scroll handler
+const progress = $("progress"), nav = $("nav"), heroArt = $("heroArt"), heroText = $("heroText");
+let ticking = false;
+function onScroll() {
+  if (ticking) return;
+  ticking = true;
+  requestAnimationFrame(() => {
+    const y = window.scrollY;
+    const max = document.documentElement.scrollHeight - innerHeight;
+    progress.style.transform = `scaleX(${max > 0 ? y / max : 0})`;
+    nav.classList.toggle("scrolled", y > 30);
+    if (!reduceMotion && y < innerHeight) {
+      heroArt.style.transform = `translateY(${y * 0.12}px)`;
+      heroText.style.transform = `translateY(${y * 0.05}px)`;
+      heroText.style.opacity = Math.max(0, 1 - y / 600);
+    }
+    ticking = false;
+  });
+}
+addEventListener("scroll", onScroll, { passive: true });
+
+// Cursor-following glow on the hero art
+heroArt.addEventListener("pointermove", e => {
+  const r = heroArt.getBoundingClientRect();
+  heroArt.style.setProperty("--mx", `${((e.clientX - r.left) / r.width - 0.5) * 40}px`);
+  heroArt.style.setProperty("--my", `${((e.clientY - r.top) / r.height - 0.5) * 40}px`);
+});
+
+// Subtle 3D tilt on overview cards
+function enableTilt() {
+  if (reduceMotion) return;
+  document.querySelectorAll(".tilt").forEach(card => {
+    card.addEventListener("pointermove", e => {
+      const r = card.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width - 0.5;
+      const y = (e.clientY - r.top) / r.height - 0.5;
+      card.style.transform = `perspective(900px) rotateX(${-y * 5}deg) rotateY(${x * 6}deg) translateY(-4px)`;
+    });
+    card.addEventListener("pointerleave", () => { card.style.transform = ""; });
+  });
+}
+
+// Theme toggle (remembers the choice, defaults to the system setting)
+function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem("seekflow-theme"); } catch (e) {}
+  const dark = saved ? saved === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+$("themeBtn").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("seekflow-theme", next); } catch (e) {}
+});
+
+// Run button and Enter key
+$("runBtn").addEventListener("click", runSimulation);
+["head", "min", "max", "requests"].forEach(id =>
+  $(id).addEventListener("keydown", e => { if (e.key === "Enter") runSimulation(); }));
+
+// ================= Boot =================
+initTheme();
+buildAlgoCards();
+buildHero();
+observeReveals();
+enableTilt();
+onScroll();
+</script>
+</body>
+</html>
